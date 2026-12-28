@@ -31,6 +31,7 @@ function setup(t, ...responses) {
       redirect: init.redirect,
     });
     const next = responses.shift();
+    if (typeof next === "function") return next(init.signal);
     if (next instanceof Error) throw next;
     return next;
   });
@@ -387,25 +388,6 @@ test("former employment status is public but other unknown details stay unknown"
   );
 });
 
-test("provider validation errors are distinct from rejected local selections", async (t) => {
-  const logs = [];
-  t.mock.method(console, "info", (line) => logs.push(JSON.parse(line)));
-  const { send } = setup(
-    t,
-    Response.json(
-      { error: { code: "json_validate_failed", message: "private" } },
-      { status: 400 },
-    ),
-    Response.json({ error: { code: "private" } }, { status: 400 }),
-  );
-  assert.equal((await send()).code, 502);
-  assert.equal((await send()).code, 502);
-  assert.equal(logs[0].category, "provider_http");
-  assert.equal(logs[0].reason, "json_validate_failed");
-  assert.equal(logs[1].reason, undefined);
-  assert.doesNotMatch(JSON.stringify(logs), /private/);
-});
-
 test("public comparison survives abstention but never overrides a redirect", async (t) => {
   const { send } = setup(
     t,
@@ -417,4 +399,125 @@ test("public comparison survives abstention but never overrides a redirect", asy
   assert.equal((await send(q)).data.answer, facts.holdout);
   assert.equal((await send(q)).data.answer, facts.redirect);
   assert.equal((await send("What did V0 cost?")).data.answer, facts.unknown);
+});
+
+function rejection(code = "json_validate_failed", status = 400) {
+  return Response.json(
+    { error: { code, message: "private upstream text" } },
+    { status },
+  );
+}
+
+for (const model of [primary, fallback]) {
+  test("recover once on the same model: " + model, async (t) => {
+    const logs = [];
+    t.mock.method(console, "info", (line) => logs.push(JSON.parse(line)));
+    const { send, calls } = setup(t, rejection(), success("holdout"));
+    process.env.GROQ_MODEL = model;
+    const r = await send("Did A1.1 outperform V0?");
+    assert.equal(r.code, 200);
+    assert.equal(r.data.answer, facts.holdout);
+    assert.deepEqual(
+      calls.map((c) => c.model),
+      [model, model],
+    );
+    assert.equal(calls[0].signal, calls[1].signal);
+    assert.equal(logs[0].category, "json_validation_retry");
+    assert.equal(logs[1].recovery, "succeeded");
+    assert.doesNotMatch(JSON.stringify(logs), /private|outperform|test-only/);
+  });
+}
+
+for (const [name, second, status] of [
+  ["repeat rejection", rejection, 502],
+  ["unavailable on retry", () => rejection("model_not_found", 404), 503],
+  ["unreviewed selection", () => success("holdout", "private"), 502],
+  ["transport", () => new Error("private"), 502],
+])
+  test("recovery stops after two attempts: " + name, async (t) => {
+    const logs = [];
+    t.mock.method(console, "info", (line) => logs.push(JSON.parse(line)));
+    const { send, calls } = setup(t, rejection(), second(), success("profile"));
+    const r = await send("Did A1.1 outperform V0?");
+    assert.equal(r.code, status);
+    assert.deepEqual(r.data, { error: "MAX is temporarily unavailable." });
+    assert.deepEqual(
+      calls.map((c) => c.model),
+      [primary, primary],
+    );
+    assert.equal(logs[1].recovery, "failed");
+    assert.doesNotMatch(JSON.stringify(logs), /private|outperform|test-only/);
+  });
+
+test("model fallback consumes the second attempt", async (t) => {
+  const { send, calls } = setup(
+    t,
+    rejection("model_unavailable", 503),
+    rejection(),
+    success("holdout"),
+  );
+  assert.equal((await send()).code, 502);
+  assert.deepEqual(
+    calls.map((c) => c.model),
+    [primary, fallback],
+  );
+});
+
+test("recovery fetch is cancelled by the original deadline", async (t) => {
+  const controller = new AbortController();
+  const timer = t.mock.method(AbortSignal, "timeout", (ms) => {
+    assert.equal(ms, 10000);
+    return controller.signal;
+  });
+  const { send, calls } = setup(t, rejection(), (signal) => {
+    assert.equal(signal, controller.signal);
+    controller.abort();
+    signal.throwIfAborted();
+  });
+  assert.equal((await send()).code, 504);
+  assert.equal(timer.mock.callCount(), 1);
+  assert.equal(calls.length, 2);
+});
+
+test("expired deadline prevents a recovery request", async (t) => {
+  const controller = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => controller.signal);
+  const { send, calls } = setup(t, () => {
+    controller.abort();
+    return rejection();
+  });
+  assert.equal((await send()).code, 504);
+  assert.equal(calls.length, 1);
+});
+
+for (const [status, code] of [
+  [400, "json_validate_failed_extra"],
+  [400, "invalid_json_schema"],
+  [400, "insufficient_quota"],
+  [401, "json_validate_failed"],
+  [402, "billing"],
+  [429, "json_validate_failed"],
+  [500, "json_validate_failed"],
+]) {
+  test("no recovery for " + status + " " + code, async (t) => {
+    const { send, calls } = setup(
+      t,
+      rejection(code, status),
+      success("profile"),
+    );
+    const r = await send();
+    assert.deepEqual(r.data, { error: "MAX is temporarily unavailable." });
+    assert.equal(calls.length, 1);
+  });
+}
+
+test("non-allowlisted provider codes never enter diagnostics", async (t) => {
+  const logs = [];
+  t.mock.method(console, "info", (line) => logs.push(JSON.parse(line)));
+  const { send, calls } = setup(t, rejection("private value"));
+  assert.equal((await send()).code, 502);
+  assert.equal(calls.length, 1);
+  assert.equal(logs[0].category, "provider_http");
+  assert.equal(logs[0].reason, undefined);
+  assert.doesNotMatch(JSON.stringify(logs), /private/);
 });
