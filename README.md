@@ -22,12 +22,18 @@ provider errors. Mocked tests do not establish model access or routing quality.
   Both attempts share 10 seconds. No retries for authentication, quota,
   network, malformed responses or generic service failures.
 - POST JSON to `/api/chat` with a string `message` (800 characters maximum)
-  and optional `history` (up to 40 user/assistant messages). Only recent user
-  questions are used for context. The response retains `answer` and `assistant`.
-- Groq selects public sections using strict structured output. Only reviewed
-  text from `lib/facts.js` is returned. This bounds disclosure and fabrication
+  and optional `history` (up to 40 user/assistant messages). Only topic IDs from recent user
+  questions are passed as context. The response retains `answer` and `assistant`.
+- Groq sees a compact topic catalog and selects IDs using strict structured output.
+  Every selected ID is validated before summarizing project lists or limiting
+  display to three sections. Three is a presentation limit, not a parsing limit.
+  Recognized IntentBench follow-ups favor the specific method or results.
+  Only reviewed text from `lib/facts.js` is returned. This bounds disclosure and fabrication
   but limits conversational variety. Topic selection can still be wrong.
   Update the offline status in the profile only after a verified restoration.
+- Server logs contain per-attempt categories, model, duration, HTTP status and
+  numeric usage or rate counters when available. A provider 429 maps to 503
+  without retry. No messages, keys, prompts or provider bodies are logged.
 - Only the exact GitHub Pages origin is allowed for cross-origin browsers.
   Requests without Origin remain possible. CORS is not authentication.
   The existing per-IP bucket (16 burst, 8/minute refill) is per warm instance,
