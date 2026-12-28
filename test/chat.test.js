@@ -405,3 +405,16 @@ test("provider validation errors are distinct from rejected local selections", a
   assert.equal(logs[1].reason, undefined);
   assert.doesNotMatch(JSON.stringify(logs), /private/);
 });
+
+test("public comparison survives abstention but never overrides a redirect", async (t) => {
+  const { send } = setup(
+    t,
+    success("unknown"),
+    success("redirect"),
+    success("unknown"),
+  );
+  const q = "Did A1.1 outperform V0?";
+  assert.equal((await send(q)).data.answer, facts.holdout);
+  assert.equal((await send(q)).data.answer, facts.redirect);
+  assert.equal((await send("What did V0 cost?")).data.answer, facts.unknown);
+});

@@ -146,6 +146,15 @@ function render(data, question, previous, meta) {
     )
   )
     return facts.revive;
+  // Both named reviewers and the comparison belong to the public holdout.
+  if (
+    /\ba1\.1\b/i.test(question) &&
+    /\bv0\b/i.test(question) &&
+    /\b(outperform|compare|accuracy|runtime|faster|better|beat)\b/i.test(
+      question,
+    )
+  )
+    return facts.holdout;
   if (ids.includes("unknown")) return facts.unknown;
   const preferred = focus(question, previous);
   if (preferred === "links") return facts.intentbench + "\n\n" + facts.links;
