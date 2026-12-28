@@ -1,4 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "git": { "deploymentEnabled": { "fix/max-groq": false } }
+  "git": {
+    "deploymentEnabled": {
+      "fix/max-groq": false,
+      "fix/bounded-groq-recovery": false
+    }
+  }
 }

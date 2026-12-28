@@ -19,7 +19,9 @@ provider errors. Mocked tests do not establish model access or routing quality.
   `openai/gpt-oss-20b`, or set it to that ID or `openai/gpt-oss-120b`.
   Unknown configurations fail closed. A 20B request can fall back once to
   120B for explicit missing, retired or unavailable model errors only.
-  Both attempts share 10 seconds. No retries for authentication, quota,
+  HTTP 400 with the exact Groq code `json_validate_failed` instead allows
+  one same-model retry. Retry and fallback share one extra attempt and a
+  single 10-second deadline. No retries for authentication, quota,
   network, malformed responses or generic service failures.
 - POST JSON to `/api/chat` with a string `message` (800 characters maximum)
   and optional `history` (up to 40 user/assistant messages). Only topic IDs from recent user

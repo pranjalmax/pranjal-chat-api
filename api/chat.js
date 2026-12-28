@@ -218,9 +218,13 @@ async function ask(question, previous) {
 
   // One deadline across both attempts, including response-body reads.
   const signal = AbortSignal.timeout(10000);
-  for (const current of new Set([model, FALLBACK])) {
+  // Recovery and model fallback compete for the same second attempt.
+  let current = model;
+  for (let attempt = 1; attempt <= 2; attempt++) {
     const start = Date.now();
-    const meta = { model: current };
+    const meta = { model: current, attempt };
+    const recovering = attempt === 2 && current === model;
+    if (recovering) meta.recovery = "failed";
     try {
       const response = await fetch(
         "https://api.groq.com/openai/v1/chat/completions",
@@ -255,9 +259,20 @@ async function ask(question, previous) {
           meta.category = "invalid_json";
           return 502;
         }
-        return render(data, question, previous, meta) ?? 502;
+        const answer = render(data, question, previous, meta);
+        if (recovering && answer) meta.recovery = "succeeded";
+        return answer ?? 502;
       }
       const code = data?.error?.code;
+      if (
+        response.status === 400 &&
+        code === "json_validate_failed" &&
+        attempt === 1
+      ) {
+        meta.category = "json_validation_retry";
+        signal.throwIfAborted();
+        continue;
+      }
       // Fixed vocabulary only. Provider error fields can contain arbitrary text.
       if (
         [
@@ -279,6 +294,8 @@ async function ask(question, previous) {
         ].includes(code)
       ) {
         meta.category = "model_unavailable";
+        if (attempt === 2 || current === FALLBACK) return 503;
+        current = FALLBACK;
         continue;
       }
       meta.category =
